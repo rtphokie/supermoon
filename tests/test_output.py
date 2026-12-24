@@ -124,18 +124,78 @@ def test_cli_next(capsys):
 @pytest.mark.parametrize(
     "argv",
     [
-        ["1899"],
-        ["2025", "2051"],
+        ["1550"],
+        ["2025", "2649"],
         ["2025", "2024"],
         ["2025", "--cnt", "3"],
         ["--cnt", "0"],
         ["notayear"],
+        ["--date", "2026-13-01"],
+        ["--date", "12/24/2026"],
+        ["--date", "1550-12-31"],
+        ["--date", "2026-12-24", "2026"],
+        ["--date", "2026-12-24", "--cnt", "2"],
+        ["--date", "2026-12-24", "--tz", "Not/AZone"],
     ],
 )
 def test_cli_rejects_bad_input(argv):
     with pytest.raises(SystemExit) as exc:
         main(argv)
     assert exc.value.code == 2
+
+
+@pytest.mark.parametrize(
+    ("argv", "expected"),
+    [
+        (
+            ["--date", "2026-12-25", "--tz", "America/New_York"],
+            [
+                "The last supermoon on December 25 before 2026 was:",
+                "Sat 12/25/1920 07:37 AM EST",
+                "The next supermoon on December 25 in 2026 or later is:",
+                "Mon 12/25/2034 03:54 AM EST",
+            ],
+        ),
+        (
+            # the December 2026 full moon is on the 24th by UTC (but the 23rd in EST)
+            ["--date", "2026-12-24", "--tz", "UTC"],
+            [
+                "The last supermoon on December 24 before 2026 was:",
+                "Mon 12/24/2007 01:15 AM UTC",
+                "The next supermoon on December 24 in 2026 or later is:",
+                "Thu 12/24/2026 01:28 AM UTC",
+            ],
+        ),
+    ],
+)
+def test_cli_date(capsys, argv, expected):
+    assert main(argv) == 0
+    out = [line.lstrip() for line in capsys.readouterr().out.splitlines()]
+    assert len(out) == len(expected)
+    for line, start in zip(out, expected, strict=True):
+        assert line.startswith(start)
+
+
+def test_cli_tz_applies_to_year(capsys):
+    assert main(["2016", "--tz", "Asia/Tokyo"]) == 0
+    out = capsys.readouterr().out
+    assert "Mon 11/14/2016 10:52 PM JST (13:52 UTC)" in out
+
+
+@pytest.mark.parametrize(
+    ("value", "message"),
+    [
+        ("2026-11-31", "2026-11-31 is not a valid date: day is out of range for month"),
+        ("2026-02-29", "2026-02-29 is not a valid date: day is out of range for month"),
+        ("2026-13-01", "2026-13-01 is not a valid date: month must be in 1..12"),
+        ("12/24/2026", "expecting a date in the format YYYY-MM-DD, got 12/24/2026"),
+        ("20261224", "expecting a date in the format YYYY-MM-DD, got 20261224"),
+    ],
+)
+def test_cli_date_errors(capsys, value, message):
+    with pytest.raises(SystemExit):
+        main(["--date", value])
+    assert message in capsys.readouterr().err
 
 
 def test_python_dash_m():
