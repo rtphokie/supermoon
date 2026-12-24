@@ -1,7 +1,20 @@
 import argparse
 import sys
+from datetime import date
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from .core import MAX_YEAR, MIN_YEAR, describe, next_supermoons, supermoons, write_csv
+from tzlocal import get_localzone
+
+from .core import (
+    MAX_YEAR,
+    MIN_YEAR,
+    describe,
+    localize,
+    next_supermoons,
+    supermoons,
+    supermoons_on_date,
+    write_csv,
+)
 
 helpmsg = """
 Supermoon definitions used:
@@ -19,6 +32,11 @@ Supermoon definitions used:
   https://www.timeanddate.com/astronomy/moon/super-full-moon.html
 * Within 1 day of perigee - A full Moon within 24 hours of perigee
 """
+
+
+OUT_OF_RANGE = (
+    f"within the range of the JPL ephemerides (years {MIN_YEAR} through {MAX_YEAR})"
+)
 
 
 def main(argv=None):
@@ -42,6 +60,18 @@ def main(argv=None):
     parser.add_argument(
         "--cnt", type=int, default=1, help="moons to show (only without a year)"
     )
+    parser.add_argument(
+        "--date",
+        metavar="YYYY-MM-DD",
+        help="show the last supermoon on this month and day before the year,\n"
+        "and the next one in the year or later (e.g. 2026-12-25 for Christmas)",
+    )
+    parser.add_argument(
+        "--tz",
+        metavar="ZONE",
+        help="IANA time zone for dates and times, e.g. America/New_York\n"
+        "(defaults to the local time zone)",
+    )
     parser.add_argument("-B", "--brief", action="store_true", help="brief output")
     parser.add_argument(
         "-P", "--perigee", action="store_true", help="include perigee time"
@@ -56,11 +86,48 @@ def main(argv=None):
         "-C", "--csv", action="store_true", help="also write results to supermoons.csv"
     )
     args = parser.parse_args(argv)
+    if args.tz is None:
+        tz = get_localzone()
+    else:
+        try:
+            tz = ZoneInfo(args.tz)
+        except (ZoneInfoNotFoundError, ValueError):
+            parser.error(f"unknown time zone: {args.tz}")
     options = {
         "perigee": args.perigee,
         "distance": args.distance,
         "angulardiameter": args.angulardiameter,
     }
+
+    if args.date is not None:
+        if args.year is not None:
+            parser.error("--date cannot be combined with a year")
+        if args.cnt != 1:
+            parser.error("--cnt cannot be combined with --date")
+        try:
+            day = date.fromisoformat(args.date)
+        except ValueError:
+            parser.error(f"expecting a date in the format YYYY-MM-DD, got {args.date}")
+        if not MIN_YEAR <= day.year <= MAX_YEAR:
+            parser.error(
+                f"Please provide a date in the years {MIN_YEAR} through {MAX_YEAR}, "
+                f"got {args.date} (per the JPL ephemerides)"
+            )
+        previous, upcoming = supermoons_on_date(day, tz)
+        on = f"{day:%B} {day.day}"
+        if previous is None:
+            print(f"No supermoon on {on} before {day.year} {OUT_OF_RANGE}")
+        else:
+            print(f"The last supermoon on {on} before {day.year} was:")
+            print("\n".join(describe(previous, **options)))
+        if upcoming is None:
+            print(f"No supermoon on {on} in {day.year} or later {OUT_OF_RANGE}")
+        else:
+            print(f"The next supermoon on {on} in {day.year} or later is:")
+            print("\n".join(describe(upcoming, **options)))
+        if args.csv:
+            _write_csv([r for r in (previous, upcoming) if r is not None])
+        return 0
 
     if args.year is None:
         if args.cnt < 1:
@@ -69,9 +136,11 @@ def main(argv=None):
             print(f"The next {args.cnt} supermoons will be:")
         else:
             print("The next supermoon will be:")
-        results = next_supermoons(count=args.cnt)
+        results = [localize(r, tz) for r in next_supermoons(count=args.cnt)]
         for result in results:
             print("\n".join(describe(result, **options)))
+        if len(results) < args.cnt:
+            print(f"Only {len(results)} found {OUT_OF_RANGE}")
         if args.csv:
             _write_csv(results)
         return 0
@@ -86,11 +155,11 @@ def main(argv=None):
         if not MIN_YEAR <= year <= MAX_YEAR:
             parser.error(
                 f"Please provide a year between {MIN_YEAR} and {MAX_YEAR}, "
-                f"got {year} (per JPL DE421)"
+                f"got {year} (per the JPL ephemerides)"
             )
     all_results = []
     for year in range(args.year, args.endyear + 1):
-        results = supermoons(year)
+        results = [localize(r, tz) for r in supermoons(year)]
         all_results.extend(results)
         print(f"{len(results)} supermoons during {year}:")
         if not args.brief:

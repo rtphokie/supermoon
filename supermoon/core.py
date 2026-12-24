@@ -35,7 +35,8 @@ from tzlocal import get_localzone
 
 from ._util import as_utc
 from .apsis import apsides, next_apogee
-from .lunarphases import next_full_moon
+from .ephemeris import MAX_YEAR, MIN_YEAR, EphemerisRangeError
+from .lunarphases import next_full_moon, phases
 
 KM_TO_MI = 0.621371
 
@@ -45,9 +46,6 @@ TIME_AND_DATE_KM = 360000
 RELATIVE_DISTANCE = 0.9  # Espenak and Nolle: 90% of the way from apogee to perigee
 PERIGEE_SECONDS = 86400  # within 1 day of perigee
 
-# range covered by the JPL DE421 ephemeris
-MIN_YEAR = 1900
-MAX_YEAR = 2050
 CSV_FIELDS = (
     "fullmoon_local_date",
     "perigee_local_date",
@@ -61,11 +59,14 @@ def next_supermoon(dt=None):
     """
     calculates when the next supermoon will occur based on known criteria
     :param dt: timezone aware datetime, defaults to current time (UTC)
-    :return: dictionary
+    :return: dictionary, or None if there is none before the ephemerides end
     """
-    result = _full_moon(as_utc(dt))
-    while not any(result["definitions"].values()):
-        result = _full_moon(result["fullmoon"]["date"] + timedelta(days=1))
+    try:
+        result = _full_moon(as_utc(dt))
+        while not _is_supermoon(result):
+            result = _full_moon(result["fullmoon"]["date"] + timedelta(days=1))
+    except EphemerisRangeError:
+        return None
     return result
 
 
@@ -134,16 +135,111 @@ def _year_extremes(year):
     return round(min_perigee, 0), round(max_apogee, 0)
 
 
+def _is_supermoon(result):
+    return any(result["definitions"].values())
+
+
+def previous_supermoon(dt=None):
+    """
+    the most recent supermoon before dt
+    :param dt: timezone aware datetime, defaults to current time (UTC)
+    :return: dictionary, as returned by next_supermoon, or None if there is none
+             after the ephemerides begin
+    """
+    # searches started from different dates find the same full moon a few
+    # microseconds apart, so one at dt itself must not count as before it
+    end = as_utc(dt) - timedelta(seconds=1)
+    window = timedelta(days=90)
+    while True:
+        start = end - window
+        found = None
+        try:
+            result = _full_moon(start)
+            while result["fullmoon"]["date"] < end:
+                if _is_supermoon(result):
+                    found = result
+                result = _full_moon(result["fullmoon"]["date"] + timedelta(days=1))
+        except EphemerisRangeError:
+            return None
+        if found is not None:
+            return found
+        end = start
+
+
+def supermoons_on_date(day, tz=None):
+    """
+    the most recent supermoon before, and the next on or after, day whose full moon
+    falls on the same calendar day (month and day) in tz, e.g. on Christmas
+    :param day: datetime.date, giving the calendar day and the year to search from
+    :param tz: tzinfo, defaults to the local time zone
+    :return: tuple of (previous, next) dictionaries, as returned by next_supermoon,
+             with their localdate values in tz; either is None if there is none
+             within the ephemerides
+    """
+    tz = tz or get_localzone()
+    if not MIN_YEAR <= day.year <= MAX_YEAR:
+        raise ValueError(
+            f"date must be in the years {MIN_YEAR} through {MAX_YEAR} "
+            f"(per the JPL ephemerides), got {day}"
+        )
+
+    def search(years):
+        try:
+            for year in years:
+                result = _supermoon_on(year, day.month, day.day, tz)
+                if result is not None:
+                    return result
+        except EphemerisRangeError:
+            pass
+        return None
+
+    return (
+        search(range(day.year - 1, MIN_YEAR - 1, -1)),
+        search(range(day.year, MAX_YEAR + 1)),
+    )
+
+
+def _supermoon_on(year, month, day, tz):
+    """the supermoon whose full moon falls on this calendar day in tz, if any"""
+    try:
+        start = datetime(year, month, day, tzinfo=tz)
+    except ValueError:  # February 29 in a common year
+        return None
+    # a calendar day is not always 24 hours long, where clocks change
+    end = (start + timedelta(days=1)).astimezone(UTC)
+    start = start.astimezone(UTC)
+    if not phases(start, days=(end - start) / timedelta(days=1), phases=[2]):
+        return None
+    result = _full_moon(start)
+    return localize(result, tz) if _is_supermoon(result) else None
+
+
+def localize(result, tz):
+    """
+    copy of result with its localdate values expressed in tz
+    :param result: dictionary, as returned by next_supermoon
+    :param tz: tzinfo
+    :return: dictionary
+    """
+    result = dict(result)
+    for key in ("fullmoon", "perigee"):
+        result[key] = {**result[key], "localdate": result[key]["date"].astimezone(tz)}
+    return result
+
+
 def next_supermoons(count=1, dt=None):
     """
     the next count supermoons on or after dt
     :param count: number of supermoons to return
     :param dt: timezone aware datetime, defaults to current time (UTC)
-    :return: list of dictionaries, as returned by next_supermoon
+    :return: list of dictionaries, as returned by next_supermoon; shorter than
+             count if the ephemerides end first
     """
     results = []
     for _ in range(count):
         result = next_supermoon(dt=dt)
+        if result is None:
+            break
         results.append(result)
         dt = result["fullmoon"]["date"] + timedelta(days=1)
     return results
@@ -157,14 +253,14 @@ def supermoons(year):
     """
     if not MIN_YEAR <= year <= MAX_YEAR:
         raise ValueError(
-            f"year must be between {MIN_YEAR} and {MAX_YEAR} (per JPL DE421), "
-            f"got {year}"
+            f"year must be between {MIN_YEAR} and {MAX_YEAR} "
+            f"(per the JPL ephemerides), got {year}"
         )
     results = []
     dt = datetime(year=year, month=1, day=1, tzinfo=UTC)
     while True:
         result = next_supermoon(dt=dt)
-        if result["fullmoon"]["date"].year != year:
+        if result is None or result["fullmoon"]["date"].year != year:
             break
         results.append(result)
         dt = result["fullmoon"]["date"] + timedelta(days=1)

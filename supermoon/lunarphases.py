@@ -4,7 +4,8 @@ import numpy as np
 from skyfield import almanac
 from skyfield.api import Angle
 
-from .ephemeris import planets, timescale
+from ._util import as_utc
+from .ephemeris import planets, require, timescale
 
 
 def phases(dt, days=30, phases=range(4)):
@@ -17,11 +18,13 @@ def phases(dt, days=30, phases=range(4)):
              d is distance in km, phase_name is the title of the phase and
              phase_code is the integer representing the phase
     """
+    dt = as_utc(dt)
+    require(dt, dt + timedelta(days=days))
     e = planets()
     earth, moon = e["earth"], e["moon"]
     ts = timescale()
     t0 = ts.utc(dt)
-    t1 = ts.utc(t0.utc_datetime() + timedelta(days=days))
+    t1 = ts.utc(dt + timedelta(days=days))
     t, y = almanac.find_discrete(t0, t1, almanac.moon_phases(e))
     positions = (moon - earth).at(t)
 

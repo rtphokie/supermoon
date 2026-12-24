@@ -26,14 +26,31 @@ To install only the command line tool, in its own isolated environment:
 pipx install supermoon      # or: uv tool install supermoon
 ```
 
-The first time you run it, supermoon downloads the JPL DE421 ephemeris (about 17 MB) to
-`~/.supermoon`. To keep it somewhere else, or to reuse a copy you already have, set the
-`SUPERMOON_DATA` environment variable to that directory. DE421 covers the years 1900 through 2050.
+supermoon uses NASA JPL ephemerides for the Moon's position. It picks the smallest one that
+covers the dates you ask about, and downloads it the first time it's needed:
+
+| Ephemeris | Download | Covers |
+|---|---|---|
+| DE421 | about 17 MB | 1899-07-29 through 2053-10-09 |
+| DE440s | about 33 MB | 1849-12-26 through 2150-01-22 |
+| DE440 | about 120 MB | 1549-12-31 through 2650-01-25 |
+
+Most uses only ever need DE421. A warning is printed to stderr before any download. If a larger
+ephemeris is already on disk, it is used instead of downloading a smaller one. Together they
+support the years 1551 through 2648, with a margin at each end for the searches around a date.
+Ephemerides are kept in `~/.supermoon`. To keep them somewhere else, or to reuse copies you
+already have, set the `SUPERMOON_DATA` environment variable to that directory.
+
+Far from the present, times become less certain, because they depend on extrapolating the
+slowing of the Earth's rotation (ΔT). Dates before 1582 are in the proleptic Gregorian
+calendar, not the Julian calendar used at the time.
 
 ## Command line usage
 
 ```
-usage: supermoon [-h] [--cnt CNT] [-B] [-P] [-D] [-A] [-C] [year] [endyear]
+usage: supermoon [-h] [--cnt CNT] [--date YYYY-MM-DD] [--tz ZONE] [-B] [-P]
+                 [-D] [-A] [-C]
+                 [year] [endyear]
 
 positional arguments:
   year                  find supermoons for this year (optional, defaults to now onward)
@@ -42,6 +59,10 @@ positional arguments:
 options:
   -h, --help            show this help message and exit
   --cnt CNT             moons to show (only without a year)
+  --date YYYY-MM-DD     show the last supermoon on this month and day before the year,
+                        and the next one in the year or later (e.g. 2026-12-25 for Christmas)
+  --tz ZONE             IANA time zone for dates and times, e.g. America/New_York
+                        (defaults to the local time zone)
   -B, --brief           brief output
   -P, --perigee         include perigee time
   -D, --distance        include distances
@@ -54,6 +75,13 @@ With no arguments, `supermoon` shows the next supermoon from now. Give a year to
 supermoon in it, or two years to list every supermoon from the first through the second.
 `--cnt` can only be used without a year.
 
+`--date` finds supermoons that fall on a particular day of the year, such as Halloween or
+Christmas. It shows the most recent one on that month and day before the year given, and the
+next one in that year or later. A supermoon counts when its full moon falls on that calendar
+day in the time zone given by `--tz`, which also sets the time zone of every time shown. These
+can be decades apart, so a search may need, and download, one of the larger ephemerides.
+`--date` cannot be combined with a year or `--cnt`.
+
 Examples:
 
 ```
@@ -62,6 +90,8 @@ $ supermoon --cnt 3 -P -D -A   # the next 3, with perigee, distances and angular
 $ supermoon 2029               # every supermoon in 2029
 $ supermoon 2020 2035 -B       # how many supermoons there are each year from 2020 to 2035
 $ supermoon 2020 2035 -C       # also save them to supermoons.csv
+$ supermoon --date 2026-12-25  # the last Christmas supermoon before 2026, and the next one
+$ supermoon --date 2026-10-31 --tz UTC   # Halloween supermoons, by the calendar in UTC
 ```
 
 Sample output:
@@ -74,7 +104,8 @@ $ supermoon 2025 -P -D
   ...
 ```
 
-Times are shown in your computer's local time zone, with UTC in parentheses.
+Times are shown in your computer's local time zone (or the one given by `--tz`), with UTC in
+parentheses.
 `python -m supermoon` works the same way.
 
 ## Python usage
@@ -91,9 +122,17 @@ result["fullmoon"]["distance"]  # km
 result["definitions"]           # {'Sky & Telescope': False, 'Time & Date': False,
                                 #  'Espenak': True, 'Nolle': True, 'within 1 day of perigee': False}
 
-supermoon.supermoons(2029)              # list of every supermoon in a year (1900-2050)
+supermoon.supermoons(2029)              # list of every supermoon in a year (1551-2648)
 supermoon.next_supermoons(count=3)      # the next 3 supermoons from now
 supermoon.next_supermoons(count=3, dt=datetime(2030, 1, 1, tzinfo=UTC))
+supermoon.previous_supermoon(datetime(2030, 1, 1, tzinfo=UTC))  # the last one before a date
+
+# the last supermoon on Christmas before 2026, and the next one in 2026 or later, by the
+# calendar in a time zone (defaults to the local time zone); localdate values are in it
+from datetime import date
+from zoneinfo import ZoneInfo
+last, upcoming = supermoon.supermoons_on_date(date(2026, 12, 25), ZoneInfo("America/New_York"))
+supermoon.localize(result, ZoneInfo("Asia/Tokyo"))  # a copy with localdate values in Tokyo time
 
 # printable lines, the same as the command line output
 for line in supermoon.describe(result, perigee=True, distance=True, angulardiameter=True):
@@ -109,7 +148,9 @@ To find which supermoons meet a particular definition:
 nolle = [r for r in supermoon.supermoons(2030) if r["definitions"]["Nolle"]]
 ```
 
-`supermoons()` raises `ValueError` for a year outside 1900 through 2050.
+`supermoons()` raises `ValueError` for a year outside 1551 through 2648.
+`next_supermoon()` and `previous_supermoon()` return `None` when the search runs past the end
+of the ephemerides. To silence the download warning, configure the `supermoon` logger.
 
 Each result is a dictionary with these keys:
 
@@ -255,4 +296,5 @@ uv run supermoon 2025
 
 The tests check results against an independent reference calculation (`tests/oracle.py`) and
 against published values from the US Naval Observatory and Fred Espenak's perigee tables. They
-need the DE421 ephemeris, which is downloaded on the first run.
+need the DE421 ephemeris, which is downloaded on the first run. Tests of the larger ephemerides
+don't download them.

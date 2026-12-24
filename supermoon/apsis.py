@@ -3,7 +3,7 @@ from datetime import timedelta
 from skyfield.searchlib import find_maxima, find_minima
 
 from ._util import as_utc
-from .ephemeris import planets, timescale
+from .ephemeris import planets, require, timescale
 
 
 def next_apogee(dt=None, days=30):
@@ -40,6 +40,7 @@ def apsides(start, end, extrema="min"):
         find = find_maxima
     else:
         raise ValueError("please use extremas of min or max")
+    require(start, end)
     ts = timescale()
     t, d = find(ts.from_datetime(start), ts.from_datetime(end), _distance_km)
     return [(tt.utc_datetime(), float(dd)) for tt, dd in zip(t, d, strict=True)]
