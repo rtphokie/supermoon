@@ -182,6 +182,22 @@ def test_cli_tz_applies_to_year(capsys):
     assert "Mon 11/14/2016 10:52 PM JST (13:52 UTC)" in out
 
 
+@pytest.mark.parametrize(
+    ("value", "message"),
+    [
+        ("2026-11-31", "2026-11-31 is not a valid date: day is out of range for month"),
+        ("2026-02-29", "2026-02-29 is not a valid date: day is out of range for month"),
+        ("2026-13-01", "2026-13-01 is not a valid date: month must be in 1..12"),
+        ("12/24/2026", "expecting a date in the format YYYY-MM-DD, got 12/24/2026"),
+        ("20261224", "expecting a date in the format YYYY-MM-DD, got 20261224"),
+    ],
+)
+def test_cli_date_errors(capsys, value, message):
+    with pytest.raises(SystemExit):
+        main(["--date", value])
+    assert message in capsys.readouterr().err
+
+
 def test_python_dash_m():
     proc = subprocess.run(
         [sys.executable, "-m", "supermoon", "2025", "-B"],

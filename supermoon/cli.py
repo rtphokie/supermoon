@@ -1,4 +1,6 @@
 import argparse
+import logging
+import re
 import sys
 from datetime import date
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -37,6 +39,22 @@ Supermoon definitions used:
 OUT_OF_RANGE = (
     f"within the range of the JPL ephemerides (years {MIN_YEAR} through {MAX_YEAR})"
 )
+
+
+class _NoticeHandler(logging.Handler):
+    """prints the package's warnings, such as ephemeris downloads, to stderr"""
+
+    def emit(self, record):
+        print(f"supermoon: {self.format(record)}", file=sys.stderr, flush=True)
+
+
+def _show_notices():
+    """make sure download notices are shown, whatever logging is configured"""
+    log = logging.getLogger("supermoon")
+    if not any(isinstance(h, _NoticeHandler) for h in log.handlers):
+        log.addHandler(_NoticeHandler(logging.WARNING))
+    if log.getEffectiveLevel() > logging.WARNING:
+        log.setLevel(logging.WARNING)
 
 
 def main(argv=None):
@@ -86,6 +104,7 @@ def main(argv=None):
         "-C", "--csv", action="store_true", help="also write results to supermoons.csv"
     )
     args = parser.parse_args(argv)
+    _show_notices()
     if args.tz is None:
         tz = get_localzone()
     else:
@@ -104,10 +123,12 @@ def main(argv=None):
             parser.error("--date cannot be combined with a year")
         if args.cnt != 1:
             parser.error("--cnt cannot be combined with --date")
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", args.date):
+            parser.error(f"expecting a date in the format YYYY-MM-DD, got {args.date}")
         try:
             day = date.fromisoformat(args.date)
-        except ValueError:
-            parser.error(f"expecting a date in the format YYYY-MM-DD, got {args.date}")
+        except ValueError as err:
+            parser.error(f"{args.date} is not a valid date: {err}")
         if not MIN_YEAR <= day.year <= MAX_YEAR:
             parser.error(
                 f"Please provide a date in the years {MIN_YEAR} through {MAX_YEAR}, "

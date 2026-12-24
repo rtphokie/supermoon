@@ -35,7 +35,7 @@ from tzlocal import get_localzone
 
 from ._util import as_utc
 from .apsis import apsides, next_apogee
-from .ephemeris import MAX_YEAR, MIN_YEAR, EphemerisRangeError
+from .ephemeris import MAX_YEAR, MIN_YEAR, EphemerisRangeError, earliest, require
 from .lunarphases import next_full_moon, phases
 
 KM_TO_MI = 0.621371
@@ -60,14 +60,31 @@ def next_supermoon(dt=None):
     calculates when the next supermoon will occur based on known criteria
     :param dt: timezone aware datetime, defaults to current time (UTC)
     :return: dictionary, or None if there is none before the ephemerides end
+    :raises EphemerisRangeError: if dt itself is outside every ephemeris
     """
+    t = as_utc(dt)
+    require(t)
     try:
-        result = _full_moon(as_utc(dt))
-        while not _is_supermoon(result):
-            result = _full_moon(result["fullmoon"]["date"] + timedelta(days=1))
+        while True:
+            fm_date, result = _candidate(t)
+            if result is not None and _is_supermoon(result):
+                return result
+            t = fm_date + timedelta(days=1)
     except EphemerisRangeError:
         return None
-    return result
+
+
+def _candidate(t):
+    """
+    the first full moon after t: its date, and its evaluation by _full_moon, or
+    None when it is too close to the ends of the ephemerides to evaluate
+    :raises EphemerisRangeError: if the full moon itself cannot be found
+    """
+    fm_date, _, _ = next_full_moon(t)
+    try:
+        return fm_date, _full_moon(t)
+    except EphemerisRangeError:
+        return fm_date, None
 
 
 @lru_cache(maxsize=512)
@@ -145,25 +162,32 @@ def previous_supermoon(dt=None):
     :param dt: timezone aware datetime, defaults to current time (UTC)
     :return: dictionary, as returned by next_supermoon, or None if there is none
              after the ephemerides begin
+    :raises EphemerisRangeError: if dt itself is outside every ephemeris
     """
     # searches started from different dates find the same full moon a few
     # microseconds apart, so one at dt itself must not count as before it
     end = as_utc(dt) - timedelta(seconds=1)
+    require(end)
     window = timedelta(days=90)
-    while True:
-        start = end - window
+    first = earliest()
+    while end > first:
+        start = max(end - window, first)
         found = None
+        t = start
         try:
-            result = _full_moon(start)
-            while result["fullmoon"]["date"] < end:
-                if _is_supermoon(result):
+            while True:
+                fm_date, result = _candidate(t)
+                if fm_date >= end:
+                    break
+                if result is not None and _is_supermoon(result):
                     found = result
-                result = _full_moon(result["fullmoon"]["date"] + timedelta(days=1))
+                t = fm_date + timedelta(days=1)
         except EphemerisRangeError:
-            return None
+            pass  # near the end of the ephemerides; keep what was found
         if found is not None:
             return found
         end = start
+    return None
 
 
 def supermoons_on_date(day, tz=None):

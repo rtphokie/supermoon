@@ -65,6 +65,12 @@ def year_range():
 
 MIN_YEAR, MAX_YEAR = year_range()
 
+
+def earliest():
+    """the earliest date a search can start from"""
+    return min(e.start for e in EPHEMERIDES) + SEARCH_MARGIN
+
+
 _active = None  # the Ephemeris searches currently use
 
 

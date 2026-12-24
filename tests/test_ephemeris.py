@@ -8,7 +8,14 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from supermoon import ephemeris, previous_supermoon, supermoons, supermoons_on_date
+from supermoon import (
+    cli,
+    ephemeris,
+    next_supermoons,
+    previous_supermoon,
+    supermoons,
+    supermoons_on_date,
+)
 from supermoon import next_supermoon as next_sm
 from supermoon.cli import main
 from supermoon.ephemeris import (
@@ -122,3 +129,46 @@ def test_cli_rejects_years_beyond_every_ephemeris(argv):
     with pytest.raises(SystemExit) as exc:
         main(argv)
     assert exc.value.code == 2
+
+
+def test_previous_supermoon_near_the_end(only_de421):
+    """full moons too close to the end to evaluate are skipped, not fatal"""
+    found = previous_supermoon(utc(2053, 9, 1))
+    assert found["fullmoon"]["date"].date() == date(2052, 12, 6)
+
+
+def test_next_supermoon_near_the_start(only_de421):
+    """full moons too close to the start to evaluate are skipped, not fatal"""
+    found = next_sm(utc(1899, 8, 15))
+    assert found["fullmoon"]["date"].date() == date(1900, 8, 10)
+
+
+@pytest.mark.parametrize(
+    "search",
+    [
+        lambda: next_sm(utc(1400, 1, 1)),
+        lambda: next_supermoons(3, dt=utc(1400, 1, 1)),
+        lambda: previous_supermoon(utc(2700, 1, 1)),
+    ],
+)
+def test_start_outside_every_ephemeris_raises(search):
+    with pytest.raises(EphemerisRangeError):
+        search()
+
+
+@pytest.fixture
+def notice_logger():
+    log = logging.getLogger("supermoon")
+    handlers, level = list(log.handlers), log.level
+    yield log
+    log.handlers[:] = handlers
+    log.setLevel(level)
+
+
+def test_cli_shows_download_notices(notice_logger, capsys):
+    notice_logger.setLevel(logging.ERROR)  # as a host application might
+    assert main(["2025", "-B"]) == 0
+    notice_logger.warning("Downloading something")
+    assert "supermoon: Downloading something" in capsys.readouterr().err
+    main(["2025", "-B"])  # only one handler, however often main runs
+    assert sum(isinstance(h, cli._NoticeHandler) for h in notice_logger.handlers) == 1

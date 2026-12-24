@@ -1,4 +1,5 @@
 from datetime import timedelta
+from functools import lru_cache
 
 import numpy as np
 from skyfield import almanac
@@ -43,6 +44,7 @@ def phases(dt, days=30, phases=range(4)):
     return results
 
 
+@lru_cache(maxsize=512)
 def next_full_moon(dt):
     """
     the first full moon after dt
