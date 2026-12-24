@@ -312,6 +312,7 @@ dependencies = [
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "numpy", version = "2.5.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "skyfield" },
+    { name = "tzdata", marker = "sys_platform == 'win32'" },
     { name = "tzlocal" },
 ]
 
@@ -331,6 +332,7 @@ requires-dist = [
     { name = "pytest", marker = "extra == 'test'" },
     { name = "ruff", marker = "extra == 'dev'" },
     { name = "skyfield", specifier = ">=1.31" },
+    { name = "tzdata", marker = "sys_platform == 'win32'" },
     { name = "tzlocal" },
 ]
 provides-extras = ["test", "dev"]

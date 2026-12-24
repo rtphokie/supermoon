@@ -15,6 +15,7 @@ dependencies = [
     "skyfield>=1.31",
     "numpy",
     "tzlocal",
+    "tzdata; sys_platform == 'win32'",  # zoneinfo's time zones on Windows
 ]
 keywords = ["supermoon", "moon", "perigee", "full moon", "astronomy"]
 classifiers = [

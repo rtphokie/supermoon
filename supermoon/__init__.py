@@ -14,7 +14,7 @@ from .core import (
 name = "supermoon"
 __author__ = """Tony Rice"""
 __email__ = "tony@rtphokie.org"
-__version__ = "0.2.2"
+__version__ = "0.3.0"
 __all__ = [
     "describe",
     "localize",
